@@ -1,0 +1,306 @@
+// Catalog loader for JustMC Creative+.
+inline var config_url = "https://raw.githubusercontent.com/PbI6A/texturepack/justmc-rpg-catalog/justmc-rpg/rpg-config.json";
+inline var fallback_json = '{"schema_version":1,"revision":"forest-1","mobs":{"moss_zombie":{"entity_type":"ZOMBIE","name":"Замшелый зомби","max_hp":60,"attack":12,"armor":0,"xp_reward":10,"loot_table":"forest_common"},"forest_guard":{"entity_type":"HUSK","name":"Лесной страж","max_hp":110,"attack":17,"armor":25,"xp_reward":20,"loot_table":"forest_guard"}},"items":{"moss_fragment":{"material":"VINE","name":"Кусок мха"},"rusty_sword":{"material":"STONE_SWORD","name":"Ржавый меч","slot":"main_hand","required_level":1,"attack":5},"moss_chestplate":{"material":"LEATHER_CHESTPLATE","name":"Замшелый нагрудник","slot":"chest","required_level":1,"armor":25}},"loot_tables":{"forest_common":[{"item_id":"moss_fragment","weight":70},{"item_id":"rusty_sword","weight":20},{"item_id":"moss_chestplate","weight":5},{"item_id":"none","weight":5}],"forest_guard":[{"item_id":"moss_fragment","weight":55},{"item_id":"rusty_sword","weight":20},{"item_id":"moss_chestplate","weight":25}]}}';
+
+save var rpg_catalog_v1;
+game var rpg_catalog_request_url;
+game var rpg_catalog_requested_tick;
+game var rpg_catalog_status;
+game var rpg_catalog_validation_error;
+
+event<world_start> {
+    rpg_catalog_init();
+    rpg_catalog_reload();
+}
+
+event<player_chat> {
+    if not (variable::equals(value::uuid, value::owner_uuid)) {
+        code::return_function();
+    }
+    if (player::chat_message_equals("!rpgreload")) {
+        world::cancel_event();
+        rpg_catalog_init();
+        rpg_catalog_reload();
+        rpg_catalog_report();
+    }
+    if (player::chat_message_equals("!rpgstatus")) {
+        world::cancel_event();
+        rpg_catalog_init();
+        rpg_catalog_report();
+    }
+}
+
+event<world_web_response> {
+    if not (variable::equals(value::url, rpg_catalog_request_url)) {
+        code::return_function();
+    }
+    if not (variable::equals(rpg_catalog_status, "Запрос отправлен")) {
+        code::return_function();
+    }
+
+    var http_status = value::url_response_code;
+    if not (variable::equals(http_status, 200)) {
+        rpg_catalog_status = "GitHub вернул HTTP $http_status. Используется рабочая версия";
+    } else {
+        rpg_catalog_status = "Ответ получен. JSON ещё не принят";
+        var body = value::url_response;
+        rpg_catalog_apply(body);
+    }
+
+    select::player_by_name(value::owner_uuid);
+    rpg_catalog_report();
+}
+
+function rpg_catalog_init() {
+    if not (variable::is_type(rpg_catalog_v1, "MAP")) {
+        rpg_catalog_v1 = variable::parse_json(fallback_json);
+    }
+    if not (variable::is_type(rpg_catalog_status, "TEXT")) {
+        rpg_catalog_status = "Используется сохранённый каталог или встроенный шаблон";
+    }
+    if not (variable::is_type(rpg_catalog_requested_tick, "NUMBER")) {
+        rpg_catalog_requested_tick = -300;
+    }
+}
+
+function rpg_catalog_reload() {
+    var tick_now = value::server_current_tick;
+    var elapsed = tick_now - rpg_catalog_requested_tick;
+    if (variable::less(elapsed, 300)) {
+        code::return_function();
+    }
+    rpg_catalog_requested_tick = tick_now;
+    rpg_catalog_request_url = "$config_url?rpg_reload=$tick_now";
+    rpg_catalog_status = "Запрос отправлен";
+    world::send_web_request(rpg_catalog_request_url, "", "GET", "TEXT_PLAIN");
+}
+
+function rpg_catalog_report() {
+    var revision = variable::get_map_value(rpg_catalog_v1, "revision", "?");
+    if (variable::equals(rpg_catalog_status, "Запрос отправлен")) {
+        var tick_now = value::server_current_tick;
+        var elapsed = tick_now - rpg_catalog_requested_tick;
+        if (variable::greater_or_equals(elapsed, 300)) {
+            player::message("RPG [$revision] Ответ ещё не получен. Можно повторить !rpgreload");
+            code::return_function();
+        }
+    }
+    player::message("RPG [$revision] $rpg_catalog_status");
+}
+
+function rpg_catalog_apply(body) {
+    var candidate = variable::parse_json(body);
+    rpg_catalog_validation_error = "";
+    rpg_catalog_validate(candidate);
+
+    if (variable::equals(rpg_catalog_validation_error, "")) {
+        rpg_catalog_v1 = candidate;
+        rpg_catalog_status = "Конфиг загружен с GitHub";
+    } else {
+        rpg_catalog_status = "Конфиг отклонён. $rpg_catalog_validation_error";
+    }
+}
+
+function rpg_catalog_validate(candidate) {
+    if not (variable::is_type(candidate, "MAP")) {
+        rpg_catalog_validation_error = "Корень JSON должен быть словарём";
+        code::return_function();
+    }
+    var schema_version = variable::get_map_value(candidate, "schema_version", 0);
+    var revision = variable::get_map_value(candidate, "revision", 0);
+    var mobs = variable::get_map_value(candidate, "mobs", 0);
+    var items = variable::get_map_value(candidate, "items", 0);
+    var loot = variable::get_map_value(candidate, "loot_tables", 0);
+
+    if not (variable::equals(schema_version, 1)) {
+        rpg_catalog_validation_error = "Требуется schema_version 1";
+        code::return_function();
+    }
+    if not (variable::is_type(revision, "TEXT")) {
+        rpg_catalog_validation_error = "Укажи revision";
+        code::return_function();
+    }
+    if (variable::equals(revision, "")) {
+        rpg_catalog_validation_error = "Укажи revision";
+        code::return_function();
+    }
+    if not (variable::is_type(mobs, "MAP")) {
+        rpg_catalog_validation_error = "Нужны словари mobs, items и loot_tables";
+        code::return_function();
+    }
+    if not (variable::is_type(items, "MAP")) {
+        rpg_catalog_validation_error = "Нужны словари mobs, items и loot_tables";
+        code::return_function();
+    }
+    if not (variable::is_type(loot, "MAP")) {
+        rpg_catalog_validation_error = "Нужны словари mobs, items и loot_tables";
+        code::return_function();
+    }
+
+    rpg_catalog_validate_items(items);
+    if not (variable::equals(rpg_catalog_validation_error, "")) {
+        code::return_function();
+    }
+    rpg_catalog_validate_loot(loot, items);
+    if not (variable::equals(rpg_catalog_validation_error, "")) {
+        code::return_function();
+    }
+    rpg_catalog_validate_mobs(mobs, loot);
+}
+
+function rpg_catalog_validate_items(items) {
+    repeat::for_each_map_entry(items) { item_id, item_data ->
+        if (variable::equals(item_id, "none")) {
+            rpg_catalog_validation_error = "Некорректная запись items/$item_id";
+            code::return_function();
+        }
+        if not (variable::is_type(item_data, "MAP")) {
+            rpg_catalog_validation_error = "Некорректная запись items/$item_id";
+            code::return_function();
+        }
+        var material = variable::get_map_value(item_data, "material", 0);
+        var name = variable::get_map_value(item_data, "name", 0);
+        if not (variable::is_type(material, "TEXT")) {
+            rpg_catalog_validation_error = "Проверь material и name у $item_id";
+            code::return_function();
+        }
+        if not (variable::is_type(name, "TEXT")) {
+            rpg_catalog_validation_error = "Проверь material и name у $item_id";
+            code::return_function();
+        }
+        if (variable::equals(material, "")) {
+            rpg_catalog_validation_error = "Проверь material и name у $item_id";
+            code::return_function();
+        }
+        if (variable::equals(name, "")) {
+            rpg_catalog_validation_error = "Проверь material и name у $item_id";
+            code::return_function();
+        }
+    }
+}
+
+function rpg_catalog_validate_loot(loot, items) {
+    repeat::for_each_map_entry(loot) { loot_id, entries ->
+        rpg_catalog_validate_rows(loot_id, entries, items);
+        if not (variable::equals(rpg_catalog_validation_error, "")) {
+            code::return_function();
+        }
+    }
+}
+
+function rpg_catalog_validate_rows(loot_id, entries, items) {
+    if not (variable::is_type(entries, "ARRAY")) {
+        rpg_catalog_validation_error = "Таблица $loot_id должна быть списком";
+        code::return_function();
+    }
+    var size = variable::get_list_length(entries);
+    if (variable::equals(size, 0)) {
+        rpg_catalog_validation_error = "Таблица $loot_id пуста";
+        code::return_function();
+    }
+    repeat::for_each_in_list(entries) { row_index, row ->
+        if not (variable::is_type(row, "MAP")) {
+            rpg_catalog_validation_error = "Некорректная запись в $loot_id";
+            code::return_function();
+        }
+        var item_id = variable::get_map_value(row, "item_id", 0);
+        var weight = variable::get_map_value(row, "weight", 0);
+        if not (variable::is_type(item_id, "TEXT")) {
+            rpg_catalog_validation_error = "Проверь item_id и weight в $loot_id";
+            code::return_function();
+        }
+        if not (variable::is_type(weight, "NUMBER")) {
+            rpg_catalog_validation_error = "Проверь item_id и weight в $loot_id";
+            code::return_function();
+        }
+        if not (variable::greater(weight, 0)) {
+            rpg_catalog_validation_error = "Вес в $loot_id должен быть положительным целым";
+            code::return_function();
+        }
+        if not (variable::equals(weight, floor(weight))) {
+            rpg_catalog_validation_error = "Вес в $loot_id должен быть положительным целым";
+            code::return_function();
+        }
+        if not (variable::equals(item_id, "none")) {
+            if not (variable::map_has_key(items, item_id)) {
+                rpg_catalog_validation_error = "В $loot_id указан неизвестный предмет $item_id";
+                code::return_function();
+            }
+        }
+    }
+}
+
+function rpg_catalog_validate_mobs(mobs, loot) {
+    var size = variable::get_map_size(mobs);
+    if (variable::equals(size, 0)) {
+        rpg_catalog_validation_error = "Каталог mobs пуст";
+        code::return_function();
+    }
+
+    repeat::for_each_map_entry(mobs) { mob_id, mob_data ->
+        rpg_catalog_validate_mob(mob_id, mob_data, loot);
+        if not (variable::equals(rpg_catalog_validation_error, "")) {
+            code::return_function();
+        }
+    }
+}
+
+function rpg_catalog_validate_mob(mob_id, mob_data, loot) {
+    if not (variable::is_type(mob_data, "MAP")) {
+        rpg_catalog_validation_error = "Некорректная запись mobs/$mob_id";
+        code::return_function();
+    }
+    var entity_type = variable::get_map_value(mob_data, "entity_type", 0);
+    var name = variable::get_map_value(mob_data, "name", 0);
+    var loot_id = variable::get_map_value(mob_data, "loot_table", 0);
+    if not (variable::is_type(entity_type, "TEXT")) {
+        rpg_catalog_validation_error = "Проверь entity_type, name и loot_table у $mob_id";
+        code::return_function();
+    }
+    if not (variable::is_type(name, "TEXT")) {
+        rpg_catalog_validation_error = "Проверь entity_type, name и loot_table у $mob_id";
+        code::return_function();
+    }
+    if not (variable::is_type(loot_id, "TEXT")) {
+        rpg_catalog_validation_error = "Проверь entity_type, name и loot_table у $mob_id";
+        code::return_function();
+    }
+    if (variable::equals(entity_type, "")) {
+        rpg_catalog_validation_error = "У $mob_id нет имени, типа сущности или существующей таблицы лута";
+        code::return_function();
+    }
+    if (variable::equals(name, "")) {
+        rpg_catalog_validation_error = "У $mob_id нет имени, типа сущности или существующей таблицы лута";
+        code::return_function();
+    }
+    if not (variable::map_has_key(loot, loot_id)) {
+        rpg_catalog_validation_error = "У $mob_id нет имени, типа сущности или существующей таблицы лута";
+        code::return_function();
+    }
+    rpg_catalog_validate_mob_numbers(mob_id, mob_data);
+}
+
+function rpg_catalog_validate_mob_numbers(mob_id, mob_data) {
+    var numeric_keys = ["max_hp", "attack", "armor", "xp_reward"];
+    repeat::for_each_in_list(numeric_keys) { stat_index, stat_key ->
+        var amount = variable::get_map_value(mob_data, stat_key, "");
+        if not (variable::is_type(amount, "NUMBER")) {
+            rpg_catalog_validation_error = "Характеристика $stat_key у $mob_id должна быть числом";
+            code::return_function();
+        }
+        if (variable::less(amount, 0)) {
+            rpg_catalog_validation_error = "Характеристика $stat_key у $mob_id не может быть отрицательной";
+            code::return_function();
+        }
+    }
+
+    var hp = variable::get_map_value(mob_data, "max_hp", 0);
+    if (variable::equals(hp, 0)) {
+        rpg_catalog_validation_error = "max_hp у $mob_id должно быть больше нуля";
+        code::return_function();
+    }
+    var xp = variable::get_map_value(mob_data, "xp_reward", 0);
+    if not (variable::equals(xp, floor(xp))) {
+        rpg_catalog_validation_error = "xp_reward у $mob_id должно быть целым";
+    }
+}

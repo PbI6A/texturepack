@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "revision": "forest-1",
+  "mobs": {
+    "moss_zombie": {
+      "entity_type": "ZOMBIE",
+      "name": "Замшелый зомби",
+      "max_hp": 60,
+      "attack": 12,
+      "armor": 0,
+      "xp_reward": 10,
+      "loot_table": "forest_common"
+    },
+    "forest_guard": {
+      "entity_type": "HUSK",
+      "name": "Лесной страж",
+      "max_hp": 110,
+      "attack": 17,
+      "armor": 25,
+      "xp_reward": 20,
+      "loot_table": "forest_guard"
+    }
+  },
+  "items": {
+    "moss_fragment": {
+      "material": "VINE",
+      "name": "Кусок мха"
+    },
+    "rusty_sword": {
+      "material": "STONE_SWORD",
+      "name": "Ржавый меч",
+      "slot": "main_hand",
+      "required_level": 1,
+      "attack": 5
+    },
+    "moss_chestplate": {
+      "material": "LEATHER_CHESTPLATE",
+      "name": "Замшелый нагрудник",
+      "slot": "chest",
+      "required_level": 1,
+      "armor": 25
+    }
+  },
+  "loot_tables": {
+    "forest_common": [
+      {
+        "item_id": "moss_fragment",
+        "weight": 70
+      },
+      {
+        "item_id": "rusty_sword",
+        "weight": 20
+      },
+      {
+        "item_id": "moss_chestplate",
+        "weight": 5
+      },
+      {
+        "item_id": "none",
+        "weight": 5
+      }
+    ],
+    "forest_guard": [
+      {
+        "item_id": "moss_fragment",
+        "weight": 55
+      },
+      {
+        "item_id": "rusty_sword",
+        "weight": 20
+      },
+      {
+        "item_id": "moss_chestplate",
+        "weight": 25
+      }
+    ]
+  }
+}
