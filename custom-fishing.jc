@@ -1,0 +1,247 @@
+# JustMC Creative+ · Кастомная рыбалка. Обычная удочка в основной руке.
+# @рыбалка — управление. @улов — забрать рыбу, если инвентарь был полон.
+
+event<player_fish> { cf_fish_event(); }
+event<player_sneak> { cf_press(); }
+event<player_change_slot> { cf_abort(); }
+event<player_swap_hands> { cf_abort(); }
+event<player_quit> { cf_abort(); }
+event<player_death> { cf_abort(); }
+event<player_chat> {
+    if (player::chat_message_equals("@рыбалка")) {
+        world::cancel_event();
+        player::message(l"&bРыбалка &8• &fЗакинь удочку в воду. На поклёвке нажми ПКМ. Во время вываживания отпускай Shift между раундами и нажимай его на зелёный сигнал.");
+    }
+    if (player::chat_message_equals("@улов")) {
+        world::cancel_event();
+        cf_claim();
+    }
+}
+
+function cf_fish_event() {
+    if (world::event_is_canceled()) { code::return_function(); }
+    var cfId = value::uuid;
+    var fishState = value::event_fish_state;
+    if (fishState.equals(["FISHING", "fishing"])) {
+        cf_cast();
+        code::return_function();
+    }
+    if (not g`custom_fishing.cast.%var_local(cfId)`.exists()) { code::return_function(); }
+    if (fishState.equals(["BITE", "bite"])) {
+        if (g`custom_fishing.cast.%var_local(cfId)`.equals(1)) {
+            player::send_action_bar(l"&b&lПОКЛЁВКА! &fПодсеки — ПКМ");
+            player::play_sound(sound("minecraft:block.note_block.bell", 0.55, 1.65));
+        }
+        code::return_function();
+    }
+    if (fishState.equals(["CAUGHT_FISH", "caught_fish"])) {
+        world::cancel_event();
+        if (g`custom_fishing.cast.%var_local(cfId)`.equals(1)) {
+            cf_hooked();
+        }
+        code::return_function();
+    }
+    if (fishState.equals(["REEL_IN", "reel_in", "IN_GROUND", "in_ground", "CAUGHT_ENTITY", "caught_entity"])) {
+        cf_clear_cast();
+    }
+}
+
+function cf_cast() {
+    if (g`custom_fishing.run.%var_local(cfId)`.exists()) {
+        world::cancel_event();
+        code::return_function();
+    }
+    cf_clear_cast();
+    if (not player::holding([item("minecraft:fishing_rod")], "MAIN_HAND", "TYPE_ONLY")) { code::return_function(); }
+    var hand = value::event_equipment_slot;
+    if (hand.equals(["OFF_HAND", "OFFHAND", "off_hand", "offhand"])) { code::return_function(); }
+    if (s`custom_fishing.reward.%var_local(cfId)`.exists()) {
+        cf_claim();
+        if (s`custom_fishing.reward.%var_local(cfId)`.exists()) {
+            world::cancel_event();
+            code::return_function();
+        }
+    }
+    g`custom_fishing.cast.%var_local(cfId)` = 1;
+    cf_remember_hook();
+    player::send_action_bar(l"&7Поплавок заброшен. Дождись поклёвки.");
+}
+
+function cf_remember_hook() {
+    # Запоминаем только поплавок из события этого игрока.
+    if (variable::equals(value::entity_type<projectile>, ["FISHING_BOBBER", "fishing_bobber", "minecraft:fishing_bobber", "FISHING_HOOK", "fishing_hook"])) {
+        g`custom_fishing.hook.%var_local(cfId)` = value::uuid<projectile>;
+        code::return_function();
+    }
+    if (variable::equals(value::entity_type<default_entity>, ["FISHING_BOBBER", "fishing_bobber", "minecraft:fishing_bobber", "FISHING_HOOK", "fishing_hook"])) {
+        g`custom_fishing.hook.%var_local(cfId)` = value::uuid<default_entity>;
+    }
+}
+
+event<player_launch_projectile> {
+    var cfId = value::uuid;
+    if (g`custom_fishing.cast.%var_local(cfId)`.exists()) {
+        if (g`custom_fishing.cast.%var_local(cfId)`.equals(1)) { cf_remember_hook(); }
+    }
+}
+
+function cf_hooked() {
+    g`custom_fishing.cast.%var_local(cfId)` = 0;
+    cf_remember_hook();
+    if (g`custom_fishing.hook.%var_local(cfId)`.exists()) {
+        select::entity_by_name([g`custom_fishing.hook.%var_local(cfId)`]);
+        var matches = value::selection_size;
+        if (matches.equals(1)) { entity::remove(); }
+        select::reset();
+        cf_clear_cast();
+    }
+    var cfRun = value::server_current_tick;
+    g`custom_fishing.run.%var_local(cfId)` = cfRun;
+    g`custom_fishing.phase.%var_local(cfId)` = -1;
+    cf_pick_fish();
+    cf_play();
+}
+
+function cf_pick_fish() {
+    # Индекс рыбы задаёт награду, число попаданий и длину зелёного окна.
+    var cfRoll = variable::random_number(0, 100, "FALSE");
+    var cfRank = 0;
+    if (cfRoll.greater_or_equals(55)) { cfRank = 1; }
+    if (cfRoll.greater_or_equals(79)) { cfRank = 2; }
+    if (cfRoll.greater_or_equals(92)) { cfRank = 3; }
+    if (cfRoll.greater_or_equals(98)) { cfRank = 4; }
+    var rarity = [l"&fОбычная", l"&aНеобычная", l"&bРедкая", l"&dЛегендарная", l"&5Секретная"];
+    var names = [l"&fРечная треска", l"&aКамышовый окунь", l"&bЛазурный лосось", l"&dКоронный иглобрюх", l"&5Рыба бездны"];
+    var items = [item("minecraft:cod"), item("minecraft:tropical_fish"), item("minecraft:salmon"), item("minecraft:pufferfish"), item("minecraft:tropical_fish")];
+    var windows = [16, 13, 10, 8, 6];
+    var tags = ["river_cod", "reed_perch", "azure_salmon", "crown_pufferfish", "abyss_fish"];
+    var cfName = names[cfRank];
+    var cfRarity = rarity[cfRank];
+    var cfReward = items[cfRank];
+    var cfTag = tags[cfRank];
+    var cfHitsNeeded = cfRank + 2;
+    var cfWindow = windows[cfRank];
+}
+
+function cf_play() {
+    var cfHits = 0;
+    var cfMisses = 0;
+    player::send_action_bar([l"&bПодсечка! &fShift на зелёный сигнал &8• ", cfRarity], "CONCATENATION");
+    code::wait(26, "TICKS");
+    repeat::while(cfHits.less(cfHitsNeeded)) {
+        cf_round();
+        cf_check_run();
+        if (cfAlive.equals(0)) { code::return_function(); }
+        if (cfMisses.greater_or_equals(2)) {
+            player::send_action_bar(l"&cРыба сорвалась!");
+            player::play_sound(sound("minecraft:entity.item.break", 0.45, 0.95));
+            cf_clear_run();
+            code::return_function();
+        }
+    }
+    cf_win();
+}
+
+function cf_check_run() {
+    var cfAlive = 0;
+    if (g`custom_fishing.run.%var_local(cfId)`.exists()) {
+        if (g`custom_fishing.run.%var_local(cfId)`.equals([cfRun])) { cfAlive = 1; }
+    }
+}
+
+function cf_round() {
+    cf_check_run();
+    if (cfAlive.equals(0)) { code::return_function(); }
+    if (not player::holding([item("minecraft:fishing_rod")], "MAIN_HAND", "TYPE_ONLY")) {
+        cf_clear_run();
+        code::return_function();
+    }
+    var progress = 100 * cfHits / cfHitsNeeded;
+    var barTitle = variable::join_text([l"&bВываживание &8• ", cfRarity, l" &8• &f%var_local(cfHits)/%var_local(cfHitsNeeded) &8• &cОшибки %var_local(cfMisses)/2"], "");
+    player::set_boss_bar("custom_fishing", barTitle, progress, "BLUE", "PROGRESS", "NONE");
+    g`custom_fishing.phase.%var_local(cfId)` = 0;
+    player::send_action_bar(l"&eЖДИ СИГНАЛА");
+    var delay = variable::random_number(12, 27, "TRUE");
+    code::wait(delay, "TICKS");
+    cf_check_run();
+    if (cfAlive.equals(0)) { code::return_function(); }
+    if (g`custom_fishing.phase.%var_local(cfId)`.equals(0)) {
+        cf_green_window();
+    }
+    cf_check_run();
+    if (cfAlive.equals(0)) { code::return_function(); }
+    if (g`custom_fishing.phase.%var_local(cfId)`.equals(2)) {
+        cfHits += 1;
+    } else {
+        cfMisses += 1;
+        player::send_action_bar(l"&cПромах! &7Дождись зелёного сигнала.");
+        player::play_sound(sound("minecraft:block.note_block.bass", 0.5, 0.75));
+    }
+    g`custom_fishing.phase.%var_local(cfId)` = -1;
+    code::wait(9, "TICKS");
+}
+
+function cf_green_window() {
+    g`custom_fishing.phase.%var_local(cfId)` = 1;
+    player::send_action_bar(l"&a&lТЯНИ! &fНажми Shift");
+    player::play_sound(sound("minecraft:block.note_block.pling", 0.65, 1.6));
+    code::wait(cfWindow, "TICKS");
+}
+
+function cf_press() {
+    var cfId = value::uuid;
+    if (not g`custom_fishing.run.%var_local(cfId)`.exists()) { code::return_function(); }
+    if (not player::holding([item("minecraft:fishing_rod")], "MAIN_HAND", "TYPE_ONLY")) {
+        cf_clear_run();
+        code::return_function();
+    }
+    if (g`custom_fishing.phase.%var_local(cfId)`.equals(0)) {
+        g`custom_fishing.phase.%var_local(cfId)` = 3;
+        code::return_function();
+    }
+    if (g`custom_fishing.phase.%var_local(cfId)`.equals(1)) {
+        g`custom_fishing.phase.%var_local(cfId)` = 2;
+        player::send_action_bar(l"&aОтлично! &7Отпусти Shift.");
+        player::play_sound(sound("minecraft:block.note_block.hat", 0.45, 1.2));
+    }
+}
+
+function cf_win() {
+    cfReward = cfReward.set_item_name(cfName);
+    cfReward = cfReward.set_item_lore([cfRarity]);
+    cfReward = cfReward.set_item_custom_tag("custom_fishing_species", cfTag);
+    s`custom_fishing.reward.%var_local(cfId)` = cfReward;
+    cf_clear_run();
+    player::play_sound(sound("minecraft:entity.player.levelup", 0.55, 1.45));
+    cf_claim();
+}
+
+function cf_claim() {
+    var cfId = value::uuid;
+    if (s`custom_fishing.reward.%var_local(cfId)`.exists()) {
+        var reward = s`custom_fishing.reward.%var_local(cfId)`;
+        if (player::has_room_for_item([reward], "ALL", "MAIN_INVENTORY")) {
+            var caughtName = reward.get_item_name();
+            player::give_items([reward]);
+            variable::purge([p"custom_fishing.reward.%var_local(cfId)"], "SAVE", "EQUALS", "FALSE");
+            player::message([l"&bУлов &8• ", caughtName], "CONCATENATION");
+        } else {
+            player::message(l"&eУлов сохранён. Освободи место и напиши &f@улов&e.");
+        }
+    }
+}
+
+function cf_abort() {
+    var cfId = value::uuid;
+    if (g`custom_fishing.run.%var_local(cfId)`.exists()) { cf_clear_run(); }
+    if (g`custom_fishing.cast.%var_local(cfId)`.exists()) { cf_clear_cast(); }
+}
+
+function cf_clear_run() {
+    variable::purge([p"custom_fishing.run.%var_local(cfId)", p"custom_fishing.phase.%var_local(cfId)"], "GAME", "EQUALS", "FALSE");
+    player::remove_boss_bar("custom_fishing");
+}
+
+function cf_clear_cast() {
+    variable::purge([p"custom_fishing.cast.%var_local(cfId)", p"custom_fishing.hook.%var_local(cfId)"], "GAME", "EQUALS", "FALSE");
+}
