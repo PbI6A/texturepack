@@ -1,5 +1,5 @@
 # JustMC Creative+ · Кейс с прокруткой
-# !кейс — тестовая выдача владельцу мира. !кейс-забрать — забрать сохранённый приз.
+# @кейс — тестовая выдача владельцу мира. @кейс-забрать — забрать сохранённый приз.
 # Для выдачи из своего кода вызови cr_give_case с игроком в качестве цели.
 
 game var crDisplayNames = [];
@@ -9,15 +9,19 @@ event<player_right_click> {
 }
 
 event<player_move> {
-    var crOwner = value::uuid;
-    if (g`case_roulette.active.%var_local(crOwner)`.exists()) {
-        # Запрещаем менять координаты. Поворот головы оставляем свободным.
-        var oldLocation = g`case_roulette.anchor.%var_local(crOwner)`;
-        var newLocation = value::event_new_location;
-        if (not oldLocation.location_is_near(0.00001, [newLocation], "SPHERE")) {
-            world::cancel_event();
-        }
-    }
+    cr_freeze_input();
+}
+
+event<player_jump> {
+    cr_freeze_input();
+}
+
+event<player_sneak> {
+    cr_freeze_input();
+}
+
+event<player_unsneak> {
+    cr_freeze_input();
 }
 
 event<player_join> {
@@ -43,16 +47,23 @@ event<player_respawn> {
 }
 
 event<player_chat> {
-    if (player::chat_message_equals("!кейс")) {
+    if (player::chat_message_equals("@кейс")) {
         world::cancel_event();
         var crOwner = value::uuid;
         if (crOwner.equals([value::owner_uuid])) {
             cr_give_case();
         }
     }
-    if (player::chat_message_equals("!кейс-забрать")) {
+    if (player::chat_message_equals("@кейс-забрать")) {
         world::cancel_event();
         cr_claim_prize();
+    }
+}
+
+function cr_freeze_input() {
+    var crOwner = value::uuid;
+    if (g`case_roulette.active.%var_local(crOwner)`.exists()) {
+        world::cancel_event();
     }
 }
 
@@ -105,12 +116,19 @@ function cr_try_open() {
         player::set_slot_item(item("minecraft:air"), heldSlot);
     }
 
+    cr_start_opening();
+}
+
+function cr_start_opening() {
     var crRun = value::server_current_tick;
-    g`case_roulette.anchor.%var_local(crOwner)` = value::location;
+    var crEyes = value::eye_location;
+    var crYaw = crEyes.get_coordinate("YAW");
+    var crPitch = crEyes.get_coordinate("PITCH");
     g`case_roulette.active.%var_local(crOwner)` = crRun;
     cr_choose_prize();
     s`case_roulette.prize.%var_local(crOwner)` = crPrize;
     player::set_velocity(vector(0, 0, 0), "FALSE");
+    player::set_rotation(crYaw, crPitch);
     cr_animate();
 }
 
@@ -129,12 +147,12 @@ function cr_choose_prize() {
 }
 
 function cr_animate() {
-    # Семь визуализаторов переиспользуются. Индекс выигрыша на ленте — 22.
+    # Девять визуализаторов, крайние позиции скрыты масштабом 0. Индекс приза — 23.
     var crTape = [];
     var generated = 0;
-    repeat::while(generated.less(26)) {
+    repeat::while(generated.less(28)) {
         var tapeItem = crPool.get_list_random_value();
-        if (generated.equals(22)) { tapeItem = crPrize; }
+        if (generated.equals(23)) { tapeItem = crPrize; }
         crTape.append_value([tapeItem]);
         generated += 1;
     }
@@ -157,7 +175,6 @@ function cr_animate() {
 function cr_spin_frames() {
     var frame = 1;
     var crPreviousCell = 0;
-    var crLastWrapped = -1;
     repeat::while(frame.less_or_equals(58)) {
         if (not g`case_roulette.active.%var_local(crOwner)`.exists()) {
             code::return_function();
@@ -165,6 +182,8 @@ function cr_spin_frames() {
         if (not g`case_roulette.active.%var_local(crOwner)`.equals([crRun])) {
             code::return_function();
         }
+        # Возвращаем сохранённые yaw и pitch, в том числе при малых движениях мыши.
+        player::set_rotation(crYaw, crPitch);
         # 48 кадров по 2 тика, затем 10 кадров показываем результат.
         # Кривая 1 − (1 − t)^4 × (1 + 4t) стартует и заканчивается с нулевой скоростью.
         var crProgress = 19;
@@ -180,51 +199,45 @@ function cr_spin_frames() {
         frame += 1;
         code::wait(2, "TICKS");
     }
-
-}
-
-function cr_camera() {
-    var eyes = value::eye_location<default>;
-    var crCenter = eyes.shift_location_in_direction(0.40, "FORWARD");
-    var crPointer = crCenter.shift_location_in_direction(0.072, "UPWARD");
 }
 
 function cr_spawn_displays() {
     if (not crDisplayNames.exists()) { crDisplayNames = []; }
-    cr_camera();
+    # Одна точка перед глазами. Billboard CENTER поворачивает локальные оси к камере.
+    var crCenter = crEyes.shift_location_in_direction(0.18, "FORWARD");
     var crSlot = 0;
-    repeat::while(crSlot.less(7)) {
+    repeat::while(crSlot.less(9)) {
         var displayName = p"case_roulette_%var_local(crOwner)_%var_local(crRun)_%var_local(crSlot)";
-        var offset = (crSlot - 3) * 0.081;
-        var position = crCenter.shift_location_in_direction(offset, "SIDEWAYS");
-        world::spawn_item_display(position, displayName, item("minecraft:air"));
+        world::spawn_item_display(crCenter, displayName, item("minecraft:air"));
         cr_hide_new_display();
+        var relative = crSlot - 4;
+        cr_calculate_card_transform();
         select::entity_by_name([displayName]);
         entity::entity_set_display_billboard("CENTER");
         entity::set_display_brightness(15, 15);
         entity::set_item_display_model_type("FIXED");
-        entity::set_display_scale(vector(0.082, 0.082, 0.082), "SET");
-        if (crSlot.equals([0, 6])) {
-            entity::set_display_scale(vector(0, 0, 0), "SET");
-        }
-        entity::set_display_interpolation(2, 0);
-        entity::set_display_teleport_duration(2);
+        entity::set_display_interpolation(0, 0);
+        entity::set_display_translation(crTranslation, "SET");
+        entity::set_display_scale(crScale, "SET");
         var tapeItem = crTape[crSlot];
         entity::set_item_display_item(tapeItem);
         select::reset();
         crSlot += 1;
     }
+    cr_spawn_pointer();
+}
 
+function cr_spawn_pointer() {
     var displayName = p"case_roulette_%var_local(crOwner)_%var_local(crRun)_pointer";
-    world::spawn_text_display(crPointer, displayName, "CONCATENATION", "");
+    world::spawn_text_display(crCenter, displayName, "CONCATENATION", "");
     cr_hide_new_display();
     select::entity_by_name([displayName]);
     entity::entity_set_display_billboard("CENTER");
     entity::set_display_brightness(15, 15);
-    entity::set_display_scale(vector(0.20, 0.20, 0.20), "SET");
+    entity::set_display_translation(vector(0, 0.033, 0), "SET");
+    entity::set_display_scale(vector(0.085, 0.085, 0.085), "SET");
     entity::set_text_display_background("#000000", 0);
     entity::set_text_display_text(l"&b▼", "CONCATENATION");
-    entity::set_display_teleport_duration(2);
     select::reset();
 }
 
@@ -247,54 +260,51 @@ function cr_hide_active_displays() {
 }
 
 function cr_draw_frame() {
-    cr_camera();
     var cell = crProgress.round(0, "FLOOR");
     var phase = crProgress - cell;
-    var firstSlot = cell % 7;
+    var firstSlot = cell % 9;
     var wrapped = -1;
     if (cell.greater(crPreviousCell)) {
-        wrapped = crPreviousCell % 7;
+        wrapped = crPreviousCell % 9;
         player::play_sound(sound("minecraft:block.note_block.hat", 0.36, 1.45));
     }
 
     cr_draw_cards();
-    var markerName = p"case_roulette_%var_local(crOwner)_%var_local(crRun)_pointer";
-    select::entity_by_name([markerName]);
-    entity::teleport(crPointer, "TRUE");
     select::reset();
     crPreviousCell = cell;
-    crLastWrapped = wrapped;
 }
 
 function cr_draw_cards() {
     var crSlot = 0;
-    repeat::while(crSlot.less(7)) {
-        var lane = (crSlot + 7 - firstSlot) % 7;
-        var relative = (lane - 3) - phase;
-        var offset = relative * 0.081;
-        var position = crCenter.shift_location_in_direction(offset, "SIDEWAYS");
+    repeat::while(crSlot.less(9)) {
+        var lane = (crSlot + 9 - firstSlot) % 9;
+        var relative = (lane - 4) - phase;
         var displayName = p"case_roulette_%var_local(crOwner)_%var_local(crRun)_%var_local(crSlot)";
+        cr_calculate_card_transform();
         select::entity_by_name([displayName]);
-        if (crSlot.equals([crLastWrapped])) { entity::set_display_teleport_duration(2); }
         if (crSlot.equals([wrapped])) {
-            entity::set_display_scale(vector(0, 0, 0), "SET");
-            entity::set_display_teleport_duration(0);
+            # На обоих концах масштаб уже равен 0. Перенос смещения мгновенный и скрытый.
+            entity::set_display_interpolation(0, 0);
             var tapeIndex = cell + lane;
             var tapeItem = crTape[tapeIndex];
             entity::set_item_display_item(tapeItem);
         } else {
-            var distance = relative.absolute();
-            var size = (3 - distance) * 0.1312;
-            if (size.less(0)) { size = 0; }
-            if (size.greater(0.082)) { size = 0.082; }
-            var scale = variable::set_vector(size, size, size);
-            # Заново запускает интерполяцию изменения масштаба на текущем кадре.
             entity::set_display_interpolation(2, 0);
-            entity::set_display_scale(scale, "SET");
         }
-        entity::teleport(position, "TRUE");
+        entity::set_display_translation(crTranslation, "SET");
+        entity::set_display_scale(crScale, "SET");
         crSlot += 1;
     }
+}
+
+function cr_calculate_card_transform() {
+    var offset = relative * 0.036;
+    var crTranslation = variable::set_vector(offset, 0, 0);
+    var distance = relative.absolute();
+    var size = (3 - distance) * 0.0416;
+    if (size.less(0)) { size = 0; }
+    if (size.greater(0.026)) { size = 0.026; }
+    var crScale = variable::set_vector(size, size, size);
 }
 
 function cr_interrupt() {
@@ -307,14 +317,14 @@ function cr_interrupt() {
 
 function cr_cleanup() {
     var crSlot = 0;
-    repeat::while(crSlot.less(7)) {
+    repeat::while(crSlot.less(9)) {
         var displayName = p"case_roulette_%var_local(crOwner)_%var_local(crRun)_%var_local(crSlot)";
         cr_remove_display();
         crSlot += 1;
     }
     var displayName = p"case_roulette_%var_local(crOwner)_%var_local(crRun)_pointer";
     cr_remove_display();
-    variable::purge([p"case_roulette.active.%var_local(crOwner)", p"case_roulette.anchor.%var_local(crOwner)"], "GAME", "EQUALS", "FALSE");
+    variable::purge(p"case_roulette.active.%var_local(crOwner)", "GAME", "EQUALS", "FALSE");
 }
 
 function cr_remove_display() {
@@ -336,7 +346,7 @@ function cr_claim_prize() {
             variable::purge(p"case_roulette.prize.%var_local(crOwner)", "SAVE", "EQUALS", "FALSE");
             player::message(l"&aПриз из кейса выдан.");
         } else {
-            player::message(l"&eПриз сохранён. Освободи место и напиши &f!кейс-забрать&e.");
+            player::message(l"&eПриз сохранён. Освободи место и напиши &f@кейс-забрать&e.");
         }
     }
 }
